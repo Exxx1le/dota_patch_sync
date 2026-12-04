@@ -8,10 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .render import display_name, file_name, header, hero_lines, item_lines, patch_lines
+from .snapshot import MANIFEST_TITLE, SECTIONS, inventory_for, manifest_with_inventory, validate_members
 from .valve import SyncError, ValveClient
-
-MANIFEST_TITLE = "Dota 2 knowledge base — dota_patch_sync"
-SECTIONS = {"heroes", "items", "mechanics", "patches"}
 
 
 @dataclass(frozen=True)
@@ -99,13 +97,15 @@ def build_snapshot(stage, client, summary, heroes, catalog, items, notes):
         "that the public feeds do not supply unambiguously. Mechanics files describe",
         "published changes and do not constitute a complete specification of the game.",
     ])
-    write_text(stage / "manifest.txt", lines)
     expected = {"heroes": summary.heroes, "items": summary.items,
                 "mechanics": summary.patches, "patches": summary.patches}
-    for section, count in expected.items():
-        actual = list((stage / section).glob("*.txt"))
-        if len(actual) != count or any(path.stat().st_size == 0 for path in actual):
-            raise SyncError(f"Incomplete staged output in {section}")
+    versions = [payload["patch_number"] for payload in notes]
+    files = inventory_for(stage)
+    validate_members(files, expected, versions)
+    if any((stage / name).stat().st_size == 0 for name in files):
+        raise SyncError("The staged snapshot contains an empty file")
+    manifest = manifest_with_inventory("\n".join(lines), files)
+    (stage / "manifest.txt").write_text(manifest, encoding="utf-8", newline="\n")
 
 
 def validate_output(output):
