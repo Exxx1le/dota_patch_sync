@@ -1,27 +1,45 @@
-"""Manual entry point for the Valve knowledge base sync."""
+"""Manual entry points for local sync and filesystem publication."""
 
 import argparse
 import sys
 from pathlib import Path
 
+from .config import drive_directory
+from .publish import publication_target, publish_local
 from .sync import sync
 from .valve import SyncError
 
 
+def progress(message):
+    print(message, flush=True)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Build a local Dota 2 knowledge base from Valve.")
-    parser.add_argument("--output-dir", required=True, type=Path, help="Dedicated output folder")
+    parser = argparse.ArgumentParser(description="Build and publish a local Dota 2 knowledge base from Valve.")
+    parser.add_argument("--output-dir", type=Path,
+                        help="Local-only output folder, or the source folder with --publish-only")
+    parser.add_argument("--publish-only", action="store_true",
+                        help="Publish an existing local snapshot without requesting Valve")
     args = parser.parse_args(argv)
+    local = args.output_dir if args.output_dir is not None else Path("data")
+    wants_publication = args.publish_only or args.output_dir is None
     try:
-        result = sync(args.output_dir, progress=lambda message: print(message, flush=True))
+        target = publication_target(local, drive_directory()) if wants_publication else None
+        if not args.publish_only:
+            result = sync(local, progress=progress)
+            print(f"Published patch {result.patch}: {result.counts()}.")
+            print(f"Output: {result.output}")
+        if target is not None:
+            progress("Validating and publishing the local snapshot to DOTA_KB_DIR...")
+            snapshot = publish_local(local, target, progress=progress)
+            print(f"Local publication complete: patch {snapshot.patch}, {len(snapshot.files)} files.")
+            print(f"Destination: {target}")
     except (SyncError, OSError, UnicodeError) as error:
         print(f"Sync failed: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("Sync interrupted.", file=sys.stderr)
         return 130
-    print(f"Published patch {result.patch}: {result.counts()}.")
-    print(f"Output: {result.output}")
     return 0
 
 
