@@ -6,6 +6,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from .progress import recovery_progress, track
 from .snapshot import SECTIONS, Snapshot, linked, read_local_snapshot, read_manifest, regular_file, sha256_file
 from .valve import SyncError
 
@@ -26,15 +27,19 @@ def publication_target(source, destination):
     return destination
 
 
-def verify_files(root, hashes):
-    for name, digest in hashes.items():
-        if sha256_file(root / name) != digest:
+def verify_files(root, hashes, progress=None, stage=None):
+    for name in track(progress, stage, hashes):
+        if sha256_file(root / name) != hashes[name]:
             raise SyncError(f"SHA-256 verification failed: {root / name}")
 
 
-def previous_snapshot(target, local):
+def previous_snapshot(target, local, progress=None):
+    if progress:
+        progress("Reading destination manifest...")
     marker = target / MANIFEST
     if not marker.exists() and not linked(marker):
+        if progress:
+            progress("Verifying existing destination files: skipped (first publication).")
         return None
     regular_file(marker)
     raw = marker.read_bytes()
@@ -45,7 +50,7 @@ def previous_snapshot(target, local):
             raise SyncError("Destination has a legacy manifest. Use --publish-only with the matching local snapshot")
         # A manual copy of a legacy snapshot is adoptable only if every known file matches.
         files = local.files
-    verify_files(target, files)
+    verify_files(target, files, progress, "Verifying existing destination files")
     return Snapshot(version, raw, files)
 
 
@@ -60,18 +65,27 @@ def remove_file(path, removed):
     removed.append(path)
 
 
-def restore(target, backup, previous, removed, created, folders):
-    for path in reversed(created):
+def restore(target, backup, previous, removed, created, folders, progress):
+    marker = target / MANIFEST
+    if marker in created:
+        marker.unlink()
+    new = [path for path in reversed(created) if path != marker]
+    old = [path for path in removed if path != marker]
+
+    def relative(path):
+        return path.relative_to(target).as_posix()
+
+    for path in track(progress, "Removing incomplete files", new, name=relative):
         path.unlink()
-    for path in removed:
-        if path.name != MANIFEST:
-            install_file(backup / path.relative_to(target), path, [])
+    for path in track(progress, "Restoring previous files", old, name=relative):
+        install_file(backup / path.relative_to(target), path, [])
     for folder in reversed(folders):
         if not any(folder.iterdir()):
             folder.rmdir()
     if previous:
-        verify_files(target, previous.files)
+        verify_files(target, previous.files, progress, "Verifying restored files")
         if (target / MANIFEST) in removed:
+            progress("Restoring and verifying manifest.txt...")
             restored_marker = []
             try:
                 install_file(backup / MANIFEST, target / MANIFEST, restored_marker)
@@ -98,20 +112,23 @@ def apply_update(target, stage, backup, snapshot, previous, changes, progress):
             if not folder.exists():
                 folder.mkdir()
                 folders.append(folder)
-        for name in sorted(changes):
+        for name in track(progress, "Applying changes", sorted(changes)):
             file = target / name
             if name in old_files:
                 verify_files(target, {name: old_files[name]})
                 remove_file(file, removed)
             if name in snapshot.files:
                 install_file(stage / name, file, created)
-        verify_files(target, snapshot.files)
+        verify_files(target, snapshot.files, progress, "Verifying published files")
+        progress("Writing and verifying manifest.txt...")
         install_file(stage / MANIFEST, marker, created)
         if marker.read_bytes() != snapshot.manifest:
             raise SyncError("Published manifest failed byte verification")
     except BaseException:
         try:
-            restore(target, backup, previous, removed, created, folders)
+            progress = recovery_progress(progress)
+            progress("Starting rollback of local publication...")
+            restore(target, backup, previous, removed, created, folders, progress)
         except BaseException as error:
             raise RecoveryError(f"Could not restore all files; recovery files are at {backup}") from error
         progress("Local publication failed. Previous files were restored.")
@@ -122,9 +139,9 @@ class RecoveryError(SyncError):
     """The external transaction directory must be retained for manual recovery."""
 
 
-def prepare_files(source, target, stage, backup, snapshot, previous, changes):
+def prepare_files(source, target, stage, backup, snapshot, previous, changes, progress=None):
     previous_files = previous.files if previous else {}
-    for name in sorted(changes):
+    for name in track(progress, "Preparing changes and backups", sorted(changes)):
         if name in snapshot.files:
             file = stage / name
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -136,14 +153,17 @@ def prepare_files(source, target, stage, backup, snapshot, previous, changes):
             file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(target / name, file)
             verify_files(backup, {name: previous_files[name]})
+    if progress:
+        progress("Preparing manifest.txt...")
     (stage / MANIFEST).write_bytes(snapshot.manifest)
     if previous:
         (backup / MANIFEST).write_bytes(previous.manifest)
 
 
 def publish_local(source, destination, *, progress=print):
+    progress("Checking publication directories...")
     target = publication_target(source, destination)
-    snapshot = read_local_snapshot(source)
+    snapshot = read_local_snapshot(source, progress=progress)
     key = hashlib.sha256(os.fsencode(os.path.normcase(str(target)))).hexdigest()[:24]
     transaction = Path(tempfile.gettempdir()).resolve() / f"dota-patch-sync-{key}.lock"
     try:
@@ -153,25 +173,33 @@ def publish_local(source, destination, *, progress=print):
 
     retain_transaction = False
     try:
+        progress("Checking destination folders...")
         for section in SECTIONS:
             folder = target / section
             if linked(folder) or (folder.exists() and not folder.is_dir()):
                 raise SyncError(f"Destination section is occupied by a file or link: {folder}")
-        previous = previous_snapshot(target, snapshot)
+        previous = previous_snapshot(target, snapshot, progress)
         old_files = previous.files if previous else {}
-        for name in snapshot.files.keys() - old_files.keys():
+        added = snapshot.files.keys() - old_files.keys()
+        removed = old_files.keys() - snapshot.files.keys()
+        for name in track(progress, "Checking new destination paths", sorted(added)):
             file = target / name
             if file.exists() or linked(file):
                 raise SyncError(f"Refusing to overwrite an unmanaged document: {file}")
         changes = {name for name in snapshot.files.keys() | old_files.keys()
                    if snapshot.files.get(name) != old_files.get(name)}
+        modified = len(changes) - len(added) - len(removed)
+        unchanged = len(snapshot.files) - len(added) - modified
+        progress(f"Plan: {len(added)} added, {modified} modified, {len(removed)} removed, {unchanged} unchanged.")
         if not changes and previous and snapshot.manifest == previous.manifest:
             progress("Destination already has this verified local snapshot.")
             return snapshot
+        if not changes:
+            progress("Only manifest.txt changed.")
         stage, backup = transaction / "stage", transaction / "previous"
         stage.mkdir()
         backup.mkdir()
-        prepare_files(source, target, stage, backup, snapshot, previous, changes)
+        prepare_files(source, target, stage, backup, snapshot, previous, changes, progress)
         apply_update(target, stage, backup, snapshot, previous, changes, progress)
         return snapshot
     except RecoveryError:

@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from .config import drive_directory
+from .progress import Watch
 from .publish import publication_target, publish_local
 from .sync import sync
 from .valve import SyncError
@@ -24,14 +25,17 @@ def main(argv=None):
     local = args.output_dir if args.output_dir is not None else Path("data")
     wants_publication = args.publish_only or args.output_dir is None
     try:
-        target = publication_target(local, drive_directory()) if wants_publication else None
+        target = drive_directory() if wants_publication else None
+        if target is not None and not args.publish_only:
+            target = publication_target(local, target)
         if not args.publish_only:
             result = sync(local, progress=progress, destination=target)
             print(f"Published patch {result.patch}: {result.counts()}.")
             print(f"Output: {result.output}")
         if target is not None:
             progress("Validating and publishing the local snapshot to DOTA_KB_DIR...")
-            snapshot = publish_local(local, target, progress=progress)
+            with Watch(progress) as watch:
+                snapshot = publish_local(local, target, progress=watch)
             print(f"Local publication complete: patch {snapshot.patch}, {len(snapshot.files)} files.")
             print(f"Destination: {target}")
     except (SyncError, OSError, UnicodeError) as error:

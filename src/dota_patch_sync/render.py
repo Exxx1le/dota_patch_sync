@@ -7,11 +7,8 @@ from datetime import UTC, datetime
 from html.parser import HTMLParser
 
 from .upgrades import UPGRADE_TYPES, UpgradeStatus, classify_upgrade, description, related_values
+from .values import PLACEHOLDER, resolve_effect
 
-PLACEHOLDER = re.compile(
-    r"%(?P<percent>[a-z0-9_]+)%(?P<suffix>%%)?|\{s:(?P<localized>[a-z0-9_]+)\}",
-    re.IGNORECASE | re.ASCII,
-)
 BLOCK_TAGS = {"br", "p", "div", "li", "ul", "ol", "tr", "table", "h1", "h2", "h3", "h4", "h5", "h6"}
 HIDDEN_TAGS = {"script", "style"}
 RESERVED_NAMES = {"con", "prn", "aux", "nul"} | {
@@ -169,19 +166,35 @@ def header(title, patch, sources):
             *(f"Source: {url}" for url in sources), ""]
 
 
+def upgrade_effect(record, key, status):
+    return resolve_effect(record, key, plain_text(description(record, key, status)))
+
+
 def record_lines(lines, record, extra_values=None, *, item=False):
     values = {**(extra_values or {}), **value_map(record)}
     lines.append(f"### {substitute(record['name_loc'], values) or record['name']}")
     hidden = {"name_loc", "special_values"}
     unconfirmed = {}
+    effects = {}
     if not item:
         for kind in UPGRADE_TYPES:
-            if not classify_upgrade(record, kind).confirmed:
+            status = classify_upgrade(record, kind)
+            if status.confirmed:
+                field = f"{kind}_loc"
+                if status is UpgradeStatus.GRANTED and not (record.get(field) or "").strip():
+                    field = "desc_loc"
+                effects[field] = upgrade_effect(record, kind, status)
+            else:
                 hidden.add(f"{kind}_loc")
                 unconfirmed[f"values_{kind}"] = f"Related {kind.title()} values (unconfirmed direct upgrade)"
         hidden.update(key for key in record if key.startswith("item_"))
     for key, value in record.items():
-        if key not in hidden:
+        if key in effects:
+            parts = effects[key].lines()
+            if parts:
+                lines.append(f"{label(key)}: {parts[0]}")
+                lines.extend(f"  {part}" for part in parts[1:])
+        elif key not in hidden:
             variant = {"shard_loc": "values_shard", "scepter_loc": "values_scepter"}.get(key)
             add_field(lines, label(key), value, values=values, variant=variant)
     if record.get("special_values"):
@@ -215,7 +228,7 @@ def upgrade_summary(lines, abilities):
             name = upgrade_name(ability)
             text = description(ability, key, status)
             if status.confirmed:
-                confirmed.append((ability, name, status, text))
+                confirmed.append((ability, name, status))
             elif status is UpgradeStatus.CONFLICT:
                 warnings.append(f"- {name}: Unconfirmed {title} description excluded. "
                                 "Both Valve upgrade flags are false.")
@@ -229,14 +242,14 @@ def upgrade_summary(lines, abilities):
             continue
         for group in (UpgradeStatus.UPGRADED, UpgradeStatus.GRANTED):
             lines.append(f"{group.value.title()} abilities:")
-            names = [f"- {name}" for _, name, status, _ in confirmed if status is group]
+            names = [f"- {name}" for _, name, status in confirmed if status is group]
             lines.extend(names or ["- None"])
             lines.append("")
-        for ability, name, _, text in confirmed:
+        for ability, name, status in confirmed:
             lines.append(f"Effect — {name}:")
-            if plain_text(text):
-                variant = f"values_{key}" if text == ability.get(f"{key}_loc") else None
-                lines.append(substitute(text, value_map(ability), variant))
+            effect = upgrade_effect(ability, key, status)
+            if effect.text:
+                lines.extend(effect.lines())
             else:
                 lines.extend(["Upgrade confirmed by Valve flags.", "Description unavailable in the source."])
             lines.append("")

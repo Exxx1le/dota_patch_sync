@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
+from .progress import track
 from .render import RESERVED_NAMES
 from .valve import PATCH_VERSION, SyncError
 
@@ -111,8 +112,10 @@ def validate_members(files, counts, versions):
         raise SyncError("Snapshot patch files do not match the manifest series")
 
 
-def inventory_for(root):
-    files = {}
+def inventory_for(root, progress=None):
+    paths = []
+    if progress:
+        progress("Listing local snapshot files...")
     for folder in sorted(SECTIONS):
         path = root / folder
         if linked(path) or not path.is_dir():
@@ -120,22 +123,26 @@ def inventory_for(root):
         for file in sorted(path.iterdir()):
             relative = f"{folder}/{file.name}"
             split_name(relative)
-            files[relative] = sha256_file(file)
-    return files
+            paths.append(relative)
+    return {name: sha256_file(root / name)
+            for name in track(progress, "Hashing local snapshot", paths)}
 
 
-def read_local_snapshot(root):
+def read_local_snapshot(root, *, progress=None):
+    if progress:
+        progress("Reading local manifest...")
     if linked(root) or not root.is_dir():
         raise SyncError(f"Local snapshot directory is missing or linked: {root}")
     manifest = root / "manifest.txt"
     regular_file(manifest)
     raw = manifest.read_bytes()
     data, patch, counts, versions, expected = read_manifest(raw)
-    files = inventory_for(root)
+    files = inventory_for(root, progress)
     validate_members(files, counts, versions)
     if expected is not None and files != expected:
         raise SyncError("Local snapshot failed SHA-256 verification")
-    for name, digest in files.items():
+    for name in track(progress, "Checking local snapshot", files):
+        digest = files[name]
         file = root / name
         body = file.read_bytes()
         if hashlib.sha256(body).hexdigest() != digest:
