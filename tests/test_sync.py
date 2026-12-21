@@ -2,7 +2,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -181,7 +181,9 @@ class RenderingTests(unittest.TestCase):
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
-        self.root = Path(self.temp)
+        self.enterContext(chdir(self.temp))
+        self.root = Path(self.temp) / "snapshots"
+        self.root.mkdir()
         self.output = self.root / "data"
         self.feed = FakeValve()
         self.enterContext(patch("dota_patch_sync.valve.urlopen", side_effect=self.feed))
@@ -203,7 +205,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("hero_id={id}", manifest)
         hero = (self.output / "heroes" / "test-hero.txt").read_text(encoding="utf-8")
         for phrase in ("Séaring Spell", "Burn 10% / 20%", "+4% Burn", "Innate Power", "Armor: 0",
-                       "Grants Scepter Power", "Shard values: 5", "base: 10%, 20%; Shard values: 5%"):
+                       "Granted abilities:\n- Scepter Power", "Shard values: 5", "base: 10%, 20%; Shard values: 5%"):
             self.assertIn(phrase, hero)
         neutral = (self.output / "items" / "test-item-21.txt").read_text(encoding="utf-8")
         self.assertIn("Catalog category: Neutral item", neutral)

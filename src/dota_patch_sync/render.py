@@ -6,6 +6,8 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
+from .upgrades import UPGRADE_TYPES, UpgradeStatus, classify_upgrade, description, related_values
+
 PLACEHOLDER = re.compile(
     r"%(?P<percent>[a-z0-9_]+)%(?P<suffix>%%)?|\{s:(?P<localized>[a-z0-9_]+)\}",
     re.IGNORECASE | re.ASCII,
@@ -171,7 +173,12 @@ def record_lines(lines, record, extra_values=None, *, item=False):
     values = {**(extra_values or {}), **value_map(record)}
     lines.append(f"### {substitute(record['name_loc'], values) or record['name']}")
     hidden = {"name_loc", "special_values"}
+    unconfirmed = {}
     if not item:
+        for kind in UPGRADE_TYPES:
+            if not classify_upgrade(record, kind).confirmed:
+                hidden.add(f"{kind}_loc")
+                unconfirmed[f"values_{kind}"] = f"Related {kind.title()} values (unconfirmed direct upgrade)"
         hidden.update(key for key in record if key.startswith("item_"))
     for key, value in record.items():
         if key not in hidden:
@@ -185,8 +192,56 @@ def record_lines(lines, record, extra_values=None, *, item=False):
             lines.append(f"  {title}")
             for key, value in row.items():
                 if key not in {"name", "heading_loc"}:
-                    add_field(lines, label(key), value, indent="    ")
+                    add_field(lines, unconfirmed.get(key, label(key)), value, indent="    ")
     lines.append("")
+
+
+NO_UPGRADE = "No confirmed upgrade was identified in the Valve feed."
+
+
+def upgrade_name(ability):
+    return " ".join(display_name(ability).splitlines())
+
+
+def upgrade_summary(lines, abilities):
+    lines.extend(["## Verified Aghanim's upgrades", ""])
+    warnings = []
+    for key in UPGRADE_TYPES:
+        title = key.title()
+        lines.extend([f"### Aghanim's {title}", ""])
+        confirmed = []
+        for ability in abilities:
+            status = classify_upgrade(ability, key)
+            name = upgrade_name(ability)
+            text = description(ability, key, status)
+            if status.confirmed:
+                confirmed.append((ability, name, status, text))
+            elif status is UpgradeStatus.CONFLICT:
+                warnings.append(f"- {name}: Unconfirmed {title} description excluded. "
+                                "Both Valve upgrade flags are false.")
+            elif status is UpgradeStatus.RELATED_VALUES:
+                warnings.append(f"- {name}: Related {title} values may refer to another ability.")
+            elif status is UpgradeStatus.UNKNOWN and (text or related_values(ability, key)):
+                warnings.append(f"- {name}: Missing or invalid {title} flags. Direct upgrade unconfirmed.")
+
+        if not confirmed:
+            lines.extend([NO_UPGRADE, ""])
+            continue
+        for group in (UpgradeStatus.UPGRADED, UpgradeStatus.GRANTED):
+            lines.append(f"{group.value.title()} abilities:")
+            names = [f"- {name}" for _, name, status, _ in confirmed if status is group]
+            lines.extend(names or ["- None"])
+            lines.append("")
+        for ability, name, _, text in confirmed:
+            lines.append(f"Effect — {name}:")
+            if plain_text(text):
+                variant = f"values_{key}" if text == ability.get(f"{key}_loc") else None
+                lines.append(substitute(text, value_map(ability), variant))
+            else:
+                lines.extend(["Upgrade confirmed by Valve flags.", "Description unavailable in the source."])
+            lines.append("")
+    if warnings:
+        lines.extend(["## Data quality warnings", "", *warnings, ""])
 
 
 def hero_lines(record, patch, sources):
@@ -194,6 +249,7 @@ def hero_lines(record, patch, sources):
     abilities = record["abilities"]
     facet_abilities = record.get("facet_abilities", [])
     linked_values = talent_maps(abilities + facet_abilities)
+    upgrade_summary(lines, abilities + facet_abilities)
     lines.append("## Hero attributes")
     for key, value in record.items():
         if key not in {"name_loc", "abilities", "talents", "facet_abilities"}:
@@ -211,26 +267,6 @@ def hero_lines(record, patch, sources):
             lines.extend(["Valve did not list entries for this section.", ""])
         for ability in entries:
             record_lines(lines, ability, linked_values.get(ability["name"]))
-    for title, key in (("Aghanim's Scepter", "scepter"), ("Aghanim's Shard", "shard")):
-        lines.append(f"## {title}")
-        related = [
-            a for a in abilities + facet_abilities
-            if a.get(f"ability_is_granted_by_{key}") or a.get(f"ability_has_{key}")
-            or a.get(f"{key}_loc") or any(v.get(f"values_{key}") for v in a["special_values"])
-        ]
-        for ability in related:
-            name = display_name(ability)
-            if ability.get(f"ability_is_granted_by_{key}"):
-                lines.append(f"- Grants {name}.")
-            else:
-                lines.append(f"- {name}.")
-            add_field(lines, "Effect", ability.get(f"{key}_loc"), indent="  ",
-                      values=value_map(ability), variant=f"values_{key}")
-        if not related:
-            lines.append("Valve did not list an upgrade in this feed.")
-        else:
-            lines.append("See the corresponding ability above for descriptions and numeric values.")
-        lines.append("")
     return lines
 
 

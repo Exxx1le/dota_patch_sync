@@ -1,0 +1,237 @@
+[
+  {
+    "id": 16,
+    "name": "npc_dota_hero_sand_king",
+    "name_loc": "Sand King",
+    "abilities": [
+      {
+        "id": 5102,
+        "name": "sandking_burrowstrike",
+        "name_loc": "Burrowstrike",
+        "ability_has_scepter": true,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Burrowstrike base description.",
+        "scepter_loc": "Increases Cast Range.",
+        "shard_loc": "",
+        "special_values": []
+      },
+      {
+        "id": 1229,
+        "name": "sandking_scorpion_strike",
+        "name_loc": "Stinger",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Stinger base description.",
+        "scepter_loc": "",
+        "shard_loc": "A Caustic Finale explosion triggers.",
+        "special_values": []
+      },
+      {
+        "id": 5105,
+        "name": "sandking_epicenter",
+        "name_loc": "Epicenter",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": true,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Epicenter base description.",
+        "scepter_loc": "When the pulses start, spines appear.",
+        "shard_loc": "Every few seconds creates a pulse.",
+        "special_values": []
+      }
+    ],
+    "talents": []
+  },
+  {
+    "id": 28,
+    "name": "npc_dota_hero_slardar",
+    "name_loc": "Slardar",
+    "abilities": [
+      {
+        "id": 5115,
+        "name": "slardar_slithereen_crush",
+        "name_loc": "Slithereen Crush",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": true,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Slithereen Crush base description.",
+        "scepter_loc": "Increases Slithereen Crush radius.",
+        "shard_loc": "Slithereen Crush now applies a debuff.",
+        "special_values": [
+          {
+            "name": "puddle_duration",
+            "values_float": [
+              7
+            ],
+            "values_scepter": [
+              5
+            ]
+          }
+        ]
+      },
+      {
+        "id": 5117,
+        "name": "slardar_amplify_damage",
+        "name_loc": "Corrosive Haze",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Corrosive Haze base description.",
+        "scepter_loc": "",
+        "shard_loc": "",
+        "special_values": [
+          {
+            "name": "puddle_radius",
+            "values_float": [
+              100
+            ],
+            "values_scepter": [
+              1.8
+            ]
+          }
+        ]
+      }
+    ],
+    "talents": []
+  },
+  {
+    "id": 55,
+    "name": "npc_dota_hero_dark_seer",
+    "name_loc": "Dark Seer",
+    "abilities": [
+      {
+        "id": 687,
+        "name": "dark_seer_normal_punch",
+        "name_loc": "Normal Punch",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": true,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Normal Punch base description.",
+        "scepter_loc": "",
+        "shard_loc": "",
+        "special_values": []
+      },
+      {
+        "id": 5258,
+        "name": "dark_seer_wall_of_replica",
+        "name_loc": "Wall of Replica",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Wall of Replica base description.",
+        "scepter_loc": "",
+        "shard_loc": "",
+        "special_values": [
+          {
+            "name": "scepter_length_multiplier",
+            "values_float": [
+              0
+            ],
+            "values_scepter": [
+              2
+            ]
+          }
+        ]
+      }
+    ],
+    "talents": []
+  },
+  {
+    "id": 111,
+    "name": "npc_dota_hero_oracle",
+    "name_loc": "Oracle",
+    "abilities": [
+      {
+        "id": 932,
+        "name": "oracle_rain_of_destiny",
+        "name_loc": "Rain of Destiny",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": true,
+        "desc_loc": "Rain of Destiny base description.",
+        "scepter_loc": "",
+        "shard_loc": "",
+        "special_values": []
+      }
+    ],
+    "talents": []
+  },
+  {
+    "id": 129,
+    "name": "npc_dota_hero_mars",
+    "name_loc": "Mars",
+    "abilities": [
+      {
+        "id": 6582,
+        "name": "mars_bulwark",
+        "name_loc": "Bulwark",
+        "ability_has_scepter": false,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Bulwark base description.",
+        "scepter_loc": "Creates %soldier_count% invulnerable soldiers.",
+        "shard_loc": "",
+        "special_values": []
+      },
+      {
+        "id": 1416,
+        "name": "mars_arena_of_blood",
+        "name_loc": "Arena Of Blood",
+        "ability_has_scepter": true,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Arena Of Blood base description.",
+        "scepter_loc": "Lowers cooldown and increases duration.",
+        "shard_loc": "",
+        "special_values": []
+      }
+    ],
+    "talents": []
+  },
+  {
+    "id": 135,
+    "name": "npc_dota_hero_dawnbreaker",
+    "name_loc": "Dawnbreaker",
+    "abilities": [
+      {
+        "id": 1424,
+        "name": "dawnbreaker_break_of_dawn",
+        "name_loc": "Break of Dawn",
+        "ability_has_scepter": true,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Break of Dawn base description.",
+        "ability_is_innate": true,
+        "scepter_loc": "Break of Dawn provides healing.",
+        "shard_loc": "",
+        "special_values": []
+      },
+      {
+        "id": 7906,
+        "name": "dawnbreaker_solar_guardian",
+        "name_loc": "Solar Guardian",
+        "ability_has_scepter": true,
+        "ability_is_granted_by_scepter": false,
+        "ability_has_shard": false,
+        "ability_is_granted_by_shard": false,
+        "desc_loc": "Solar Guardian base description.",
+        "scepter_loc": "Solar Guardian's aura follows the caster.",
+        "shard_loc": "",
+        "special_values": []
+      }
+    ],
+    "talents": []
+  }
+]
