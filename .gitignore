@@ -227,3 +227,4 @@ __marimo__/
 # Local logs and generated Dota 2 data
 /logs/
 /data/
+/reports/

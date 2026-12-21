@@ -33,6 +33,7 @@ def contents(folder):
 class PublishTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(working_directory(self.root))
         self.source = self.root / "data"
         self.target = self.root / "Drive knowledge base"
         self.target.mkdir()

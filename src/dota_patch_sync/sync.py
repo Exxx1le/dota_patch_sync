@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .render import display_name, file_name, header, hero_lines, item_lines, patch_lines
 from .snapshot import MANIFEST_TITLE, SECTIONS, inventory_for, manifest_with_inventory, validate_members
+from .validation import Validation, report_path
 from .valve import SyncError, ValveClient
 
 
@@ -63,10 +64,13 @@ def build_snapshot(stage, client, summary, heroes, catalog, items, notes):
     patch = summary.patch
     hero_list = client.url("herolist")
     item_list = client.url("itemlist")
+    validation = Validation(patch)
     used = set()
     for hero in heroes:
         sources = [client.url("herodata", hero_id=hero["id"]), hero_list]
-        write_text(stage / "heroes" / file_name(hero, used), hero_lines(hero, patch, sources))
+        path = stage / "heroes" / file_name(hero, used)
+        write_text(path, hero_lines(hero, patch, sources))
+        validation.check_hero(hero, path.read_text(encoding="utf-8"))
     used.clear()
     for entry, item in zip(catalog, items, strict=True):
         sources = [client.url("itemdata", item_id=item["id"]), item_list]
@@ -97,6 +101,7 @@ def build_snapshot(stage, client, summary, heroes, catalog, items, notes):
         "that the public feeds do not supply unambiguously. Mechanics files describe",
         "published changes and do not constitute a complete specification of the game.",
     ])
+    lines.extend(validation.manifest_lines())
     expected = {"heroes": summary.heroes, "items": summary.items,
                 "mechanics": summary.patches, "patches": summary.patches}
     versions = [payload["patch_number"] for payload in notes]
@@ -106,6 +111,7 @@ def build_snapshot(stage, client, summary, heroes, catalog, items, notes):
         raise SyncError("The staged snapshot contains an empty file")
     manifest = manifest_with_inventory("\n".join(lines), files)
     (stage / "manifest.txt").write_text(manifest, encoding="utf-8", newline="\n")
+    return validation
 
 
 def validate_output(output):
@@ -156,13 +162,14 @@ def publish(stage, output, backup, progress):
             progress(f"Warning: published successfully, but could not remove backup {backup}: {error}")
 
 
-def sync(output, *, client=None, progress=print):
+def sync(output, *, client=None, progress=print, destination=None):
     client = client if client is not None else ValveClient()
     supplied = Path(output).expanduser().absolute()
     output = supplied.parent.resolve() / supplied.name
     if output == output.parent:
         raise SyncError("Select a dedicated output directory, not a filesystem root")
     validate_output(output)
+    report = report_path(output, destination)
     output.parent.mkdir(parents=True, exist_ok=True)
     lock = output.with_name(f".{output.name}.dota-patch-sync.lock")
     backup = output.with_name(f".{output.name}.dota-patch-sync.backup")
@@ -189,7 +196,8 @@ def sync(output, *, client=None, progress=print):
         with tempfile.TemporaryDirectory(prefix=f".{output.name}.stage-", dir=output.parent) as directory:
             stage = Path(directory)
             progress("Writing and validating the staged knowledge base...")
-            build_snapshot(stage, client, summary, heroes, item_catalog, items, notes)
+            validation = build_snapshot(stage, client, summary, heroes, item_catalog, items, notes)
+            validation.finish(report, progress)
             progress("Checking the patch again before publication...")
             current = client.patches()
             if current != patches:

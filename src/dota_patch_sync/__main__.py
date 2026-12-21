@@ -26,7 +26,7 @@ def main(argv=None):
     try:
         target = publication_target(local, drive_directory()) if wants_publication else None
         if not args.publish_only:
-            result = sync(local, progress=progress)
+            result = sync(local, progress=progress, destination=target)
             print(f"Published patch {result.patch}: {result.counts()}.")
             print(f"Output: {result.output}")
         if target is not None:
