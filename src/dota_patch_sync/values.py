@@ -9,6 +9,21 @@ PLACEHOLDER = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 # No inference from talent operation codes or the sign of a value.
+CHANGE = re.compile(
+    r"\b(?:lowers?|reduces?|decreases?|increases?|raises?|boosts?|extends?|shortens?|sets?|changes?)\b"
+    r"(?P<target>[^.!?;]*?)\s+(?:by|to)\s*[+−-]?\s*$", re.I,
+)
+PASSIVE_CHANGE = re.compile(
+    r"(?P<target>[^.!?;]+?)\s+(?:is\s+)?(?:lowered|reduced|decreased|increased|raised|set)"
+    r"\s+(?:by|to)\s*[+−-]?\s*$", re.I,
+)
+CONDITIONAL = re.compile(
+    r"\b(?:per|(?:for|with)\s+(?:each|every)|each time|if|when(?:ever)?|while|unless|upon|"
+    r"only|after|before|on (?:hit|kill)|as long as|depending on|based on|scales? with|"
+    r"multiplied by|up to|provided that)\b", re.I,
+)
+STATEMENT_END = re.compile(r"[!?;]|\.(?!\d)")
+SECONDS_UNIT = re.compile(r"\s*(?:s|seconds?)\b(?!\s*%)", re.I)
 SECONDS = re.compile(
     r"\b(lowers|reduces|decreases|increases|raises|sets)\s+(?:the\s+)?"
     r"(cooldown|duration)\s+(by|to)\s*$", re.I,
@@ -81,10 +96,27 @@ class Effect:
         return self.text.splitlines() + [param.line() for param in self.parameters]
 
 
-def seconds_rule(text, match, name, percent):
+def needs_modifier(prefix, name):
+    """An exact reference to the affected stat is not an independent bonus tooltip."""
+    phrase = CHANGE.search(prefix) or PASSIVE_CHANGE.search(prefix)
+    if not phrase:
+        return False
+    # Match whole words, allowing e.g. "cast range" for AbilityCastRange.
+    words = re.findall(r"[a-z0-9]+", phrase["target"].casefold())
+    metric = name.replace("_", "").removeprefix("ability")
+    return any("".join(words[i:]) == metric for i in range(len(words)))
+
+
+def conditional(text, match):
+    # Restrict the check to this statement. A later "If ..." may describe a different effect.
+    before = STATEMENT_END.split(text[:match.start()])[-1]
+    after = STATEMENT_END.split(text[match.end():], maxsplit=1)[0]
+    return CONDITIONAL.search(before) or CONDITIONAL.search(after)
+
+
+def seconds_rule(text, match, name, units):
     phrase = SECONDS.search(text[:match.start()])
-    units = re.match(r"\s*(?:s|seconds?)\b(?!\s*%)", text[match.end():], re.I)
-    if not phrase or not units or percent:
+    if not phrase or not units:
         return None
     verb, metric, preposition = (part.casefold() for part in phrase.groups())
     if name != {"cooldown": "abilitycooldown", "duration": "duration"}[metric]:
@@ -103,6 +135,7 @@ def resolve_effect(ability, key, text):
     rows = {}
     parameters = []
     evidence = {}
+    blocked = {}
     for row in ability["special_values"]:
         name = row["name"].casefold()
         rows.setdefault(name, []).append(row)
@@ -133,11 +166,21 @@ def resolve_effect(ability, key, text):
         token["parameter"] = row["name"]
         base, upgrade = row["values_float"], row.get(variant, [])
         percent = "%" if match["suffix"] else ""
-        rule = seconds_rule(text, match, name, percent)
-        # An exact tooltip may itself be the published modifier. A base cooldown
-        # referenced by "lower ... by", however, does not supply a delta.
-        if not upgrade and (fallback or not base or rule is not None):
-            return unknown(f"Missing {variant}")
+        suffix = text[match.end():]
+        seconds = None if percent else SECONDS_UNIT.match(suffix)
+        rule = seconds_rule(text, match, name, seconds)
+        modifier = needs_modifier(text[:match.start()], name)
+        # Detect a requested change independently of whether we know its units.
+        if not upgrade and (fallback or not base or modifier or rule):
+            return unknown(f"Missing {variant} for the requested change")
+        if seconds and row.get("is_percentage") is True:
+            blocked[name] = "Unit conflict: is_percentage is true but the description specifies seconds"
+            return unknown(blocked[name], "ambiguous")
+        if modifier and row.get("is_percentage") is False and (percent or re.match(r"\s*%", suffix)):
+            blocked[name] = "Unit conflict: is_percentage is false but the description specifies percent"
+            return unknown(blocked[name], "ambiguous")
+        if rule and conditional(text, match):
+            blocked[name] = "Conditional modifier or unknown multiplier"
         if rule and upgrade and any(n < 0 for n in upgrade):
             return unknown("Negative modifier with direction already specified", "ambiguous")
         if upgrade and rule:
@@ -154,5 +197,9 @@ def resolve_effect(ability, key, text):
 
     effect = PLACEHOLDER.sub(replace, text)
     for param in parameters:
-        param.calculate(evidence[param.name.casefold()])
+        name = param.name.casefold()
+        if name in blocked:
+            param.reason = blocked[name]
+        else:
+            param.calculate(evidence[name])
     return Effect(effect, tokens, parameters)

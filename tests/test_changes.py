@@ -5,7 +5,7 @@ from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
-from dota_patch_sync.changes import index_name
+from dota_patch_sync.changes import SCHEMA, index_name
 from dota_patch_sync.sync import sync
 from dota_patch_sync.valve import SyncError
 from test_publish import contents
@@ -43,7 +43,8 @@ class ComparisonTests(unittest.TestCase):
 
     def test_no_index_incompatible_schema_stale_or_corrupt_index(self):
         self.build()
-        for contents in (None, '{"schema": 999}', '{"schema": 1, "manifest_sha256": "wrong", "facts":{}}', "{"):
+        stale = json.dumps({"schema": SCHEMA, "manifest_sha256": "wrong", "facts": {}})
+        for contents in (None, '{"schema": 999}', stale, "{"):
             if contents is None:
                 self.index.unlink()
             else:
@@ -51,6 +52,48 @@ class ComparisonTests(unittest.TestCase):
             comparison = self.build()
             self.assertEqual(comparison["status"], {"files": "available", "facts": "baseline unavailable"})
             self.assertEqual(comparison["summary"]["files"]["unchanged"], 7)
+
+    def test_granted_base_description_is_tracked_only_when_selected(self):
+        spell = self.feed.hero["abilities"][2]
+        spell.update(ability_is_granted_by_shard=True, shard_loc="Separate Shard text.",
+                     scepter_loc="  ", desc_loc="First effect.")
+        self.build()
+        spell["desc_loc"] = "Second effect."
+        report = self.build()
+        change, = report["facts"]["modified"]
+        self.assertEqual(change["key"], "10/32/scepter")
+        self.assertEqual(change["old"]["desc_loc"], "First effect.")
+        self.assertEqual(change["new"]["desc_loc"], "Second effect.")
+        self.assertEqual(change["new"]["status"], "granted")
+        spell["scepter_loc"] = "Dedicated effect."
+        change, = self.build()["facts"]["modified"]
+        self.assertNotIn("desc_loc", change["new"])
+        spell["desc_loc"] = "Only the regular description changed."
+        self.assertEqual(self.build()["facts"]["modified"], [])
+
+    def test_granted_facet_description_and_percentage_flag(self):
+        facet = ability(48, "facet", "Facet", ability_is_granted_by_shard=True, desc_loc="One.")
+        self.feed.hero["facet_abilities"] = [facet]
+        self.build()
+        facet["desc_loc"] = "Two."
+        self.spell["special_values"][0]["is_percentage"] = True
+        changes = self.build()["facts"]["modified"]
+        self.assertEqual([c["key"] for c in changes], ["10/30/values/power", "10/48/shard"])
+        self.assertTrue(changes[0]["new"][0]["is_percentage"])
+        self.assertEqual(changes[1]["new"]["desc_loc"], "Two.")
+
+    def test_schema_one_with_matching_manifest_has_no_description_baseline(self):
+        self.build()
+        old = json.loads(self.index.read_text(encoding="utf-8"))
+        old["schema"] = 1
+        old["facts"]["10/32/scepter"].pop("desc_loc")
+        self.index.write_text(json.dumps(old), encoding="utf-8")
+        migrated = self.build()
+        self.assertEqual(migrated["status"], {"files": "available", "facts": "baseline unavailable"})
+        self.assertEqual(migrated["facts"], {})
+        self.assertEqual(migrated["summary"]["files"]["unchanged"], 7)
+        self.assertEqual(json.loads(self.index.read_text(encoding="utf-8"))["schema"], SCHEMA)
+        self.assertEqual(self.build()["summary"]["facts"]["modified"], 0)
 
     def test_numbers_conflict_and_ability_lifecycle(self):
         self.build()

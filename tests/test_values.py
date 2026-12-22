@@ -69,6 +69,55 @@ class ValueTests(unittest.TestCase):
         missing = effect("Reduces cooldown by %AbilityCooldown%s.", cooldown([90], []))
         self.assertIn("[unresolved]", missing.text)
 
+    def test_missing_modifier_is_not_the_base_stat_even_without_seconds(self):
+        for key in ("scepter", "shard"):
+            for text, field in (
+                ("Reduces cooldown by %AbilityCooldown%%%.", "AbilityCooldown"),
+                ("Cooldown is reduced by {s:AbilityCooldown}%.", "AbilityCooldown"),
+                ("Increases duration by %duration%.", "duration"),
+                ("Raises cast range by %AbilityCastRange% units.", "AbilityCastRange"),
+                ("Increases radius by %radius%%%.", "radius"),
+            ):
+                with self.subTest(text=text, key=key):
+                    row = special(field, [90], **{f"values_{key}": []})
+                    result = effect(text, row, key=key)
+                    self.assertNotIn("90", result.text)
+                    self.assertIn("[unresolved]", result.text)
+                    self.assertEqual(result.tokens[0]["status"], "unresolved")
+                    self.assertIn(f"values_{key}", result.tokens[0]["reason"])
+
+    def test_modifier_tooltip_and_ordinary_stat_remain_resolvable(self):
+        result = effect("Reduces cooldown by %cooldown_reduction_tooltip%%%. Cooldown: %AbilityCooldown%s.",
+                        cooldown([90], []), special("cooldown_reduction_tooltip", [15], is_percentage=True))
+        self.assertEqual(result.text, "Reduces cooldown by 15%. Cooldown: 90s.")
+
+    def test_unit_conflicts_block_calculation_in_both_directions(self):
+        for suffix, percentage in (("s", True), (" seconds", True), ("%%", False)):
+            with self.subTest(suffix=suffix):
+                row = dict(cooldown([90], [10]), is_percentage=percentage)
+                result = effect(f"Lowers cooldown by %bonus_AbilityCooldown%{suffix}.", row)
+                self.assertIn("Final value: unknown", result.lines()[1])
+                self.assertIn("is_percentage", result.tokens[0]["reason"])
+                self.assertIsNone(result.parameters[0].final)
+                self.assertEqual(result.parameters[0].operation, "unknown")
+        valid = effect("Lowers cooldown by %bonus_AbilityCooldown%s.",
+                       dict(cooldown([90], [10]), is_percentage=False))
+        self.assertEqual(valid.parameters[0].final, ["80"])
+
+    def test_unknown_multiplier_or_condition_keeps_only_change(self):
+        clause = "Lowers cooldown by %bonus_AbilityCooldown%s"
+        for text in (f"{clause} per stack.", f"{clause} per enemy hit.", f"{clause} per charge.",
+                     f"{clause} for each ally.", f"When active, {clause}.", f"{clause} if active.",
+                     f"{clause}. {clause} per charge."):
+            with self.subTest(text=text):
+                result = effect(text, cooldown([90], [10]))
+                self.assertIn("10s", result.text)
+                self.assertIn("Final value: unknown", result.lines()[1])
+                self.assertIn("multiplier", result.parameters[0].reason)
+                self.assertIsNone(result.parameters[0].final)
+        separate = effect(f"Gain damage per stack. {clause}. If active, gain armor.", cooldown([90], [10]))
+        self.assertEqual(separate.parameters[0].final, ["80"])
+
     def test_equal_arrays_do_not_establish_a_final_value(self):
         result = effect("Up to %max_impale_targets% heroes",
                         special("max_impale_targets", [1], values_shard=[1]), key="shard")
@@ -124,6 +173,28 @@ class StagedEffectTests(unittest.TestCase):
 
     def build(self):
         sync(self.output, progress=lambda _: None)
+
+    def test_missing_modifier_and_inconsistent_units_are_diagnosed(self):
+        arena = self.hero["abilities"][1]
+        for text, row, code, reason in (
+            ("Reduces cooldown by %AbilityCooldown%%%.", cooldown([90], []),
+             "UPGRADE_VALUE_UNRESOLVED", "Missing values_scepter"),
+            ("Lowers cooldown by %bonus_AbilityCooldown%s.", dict(cooldown([90], [10]), is_percentage=True),
+             "UPGRADE_VALUE_AMBIGUOUS", "is_percentage"),
+        ):
+            with self.subTest(text=text):
+                arena.update(scepter_loc=text, special_values=[row])
+                self.build()
+                report = json.loads(Path("reports/validation.json").read_text(encoding="utf-8"))
+                warning, = [issue for issue in report["issues"] if issue["code"] == code]
+                self.assertEqual(warning["severity"], "warning")
+                self.assertIn(reason, warning["reason"])
+                self.assertEqual(report["summary"]["calculated_finals"], 0)
+                txt = (self.output / "heroes/test-hero.txt").read_text(encoding="utf-8")
+                self.assertNotIn("Reduces cooldown by 90%", txt)
+                self.assertNotIn("Final: 80 s", txt)
+                if "is_percentage" in row:
+                    self.assertEqual(txt.count("Final value: unknown"), 2)
 
     def test_bad_staged_text_blocks_replacement(self):
         self.build()

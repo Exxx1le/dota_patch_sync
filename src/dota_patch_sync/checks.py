@@ -1,7 +1,7 @@
 """Read upgrade sections from staged TXT independently of the hero formatter."""
 
 from .render import NO_UPGRADE, substitute, upgrade_name, value_map
-from .upgrades import UpgradeStatus
+from .upgrades import UpgradeStatus, description_field
 
 
 def section(lines, title):
@@ -89,7 +89,7 @@ def mismatch(lines, hero, key, effects):
             return ability, "Missing or misplaced ability card"
         _, status, effect = effects[id(ability)]
         actual = field_values(block, f"Aghanim's {key.title()}")
-        fallback = status is UpgradeStatus.GRANTED and not (ability.get(f"{key}_loc") or "").strip()
+        fallback = description_field(ability, key, status) == "desc_loc"
         expected = [effect.lines()] if effect and effect.lines() else []
         if actual != ([] if fallback else expected):
             return ability, "Unexpected, missing or incorrect card upgrade"

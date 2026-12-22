@@ -22,13 +22,17 @@ def flag_names(key):
     return f"ability_has_{key}", f"ability_is_granted_by_{key}"
 
 
+def description_field(ability, key, status):
+    field = f"{key}_loc"
+    text = ability.get(field)
+    if status is UpgradeStatus.GRANTED and not (isinstance(text, str) and text.strip()):
+        return "desc_loc"
+    return field
+
+
 def description(ability, key, status):
-    text = ability.get(f"{key}_loc")
-    if isinstance(text, str) and text.strip():
-        return text
-    if status is UpgradeStatus.GRANTED:
-        return ability.get("desc_loc", "")
-    return ""
+    text = ability.get(description_field(ability, key, status))
+    return text if isinstance(text, str) and text.strip() else ""
 
 
 def related_values(ability, key):

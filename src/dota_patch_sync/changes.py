@@ -5,11 +5,12 @@ import json
 import os
 
 from .snapshot import SECTIONS, inventory_for, read_manifest
-from .upgrades import UPGRADE_TYPES, classify_upgrade, flag_names
+from .upgrades import UPGRADE_TYPES, classify_upgrade, description_field, flag_names
 from .validation import write_json
 from .valve import SyncError
 
-SCHEMA = 1
+# Older indexes lack granted descriptions and unit flags. Compare files only on upgrade.
+SCHEMA = 2
 
 
 def digest(data):
@@ -29,16 +30,19 @@ def facts_for(heroes):
                 common = {"hero": hero["name"], "ability": ability["name"]}
                 facts[identity] = common
                 for key in UPGRADE_TYPES:
-                    fields = (*flag_names(key), f"{key}_loc")
+                    status = classify_upgrade(ability, key)
+                    fields = [*flag_names(key), f"{key}_loc"]
+                    if description_field(ability, key, status) == "desc_loc":
+                        fields.append("desc_loc")
                     facts[f"{identity}/{key}"] = {
-                        "status": classify_upgrade(ability, key).value,
+                        "status": status.value,
                         **{field: ability[field] for field in fields if field in ability},
                     }
                 for row in ability["special_values"]:
                     name = f"{identity}/values/{row['name']}"
                     # Keep duplicate rows and distinguish absent fields from empty arrays.
                     facts.setdefault(name, []).append({
-                        field: row[field] for field in ("values_float", "values_scepter", "values_shard")
+                        field: row[field] for field in ("values_float", "values_scepter", "values_shard", "is_percentage")
                         if field in row
                     })
     for value in facts.values():

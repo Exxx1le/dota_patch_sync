@@ -6,7 +6,9 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
-from .upgrades import UPGRADE_TYPES, UpgradeStatus, classify_upgrade, description, related_values
+from .upgrades import (
+    UPGRADE_TYPES, UpgradeStatus, classify_upgrade, description, description_field, related_values,
+)
 from .values import PLACEHOLDER, resolve_effect
 
 BLOCK_TAGS = {"br", "p", "div", "li", "ul", "ol", "tr", "table", "h1", "h2", "h3", "h4", "h5", "h6"}
@@ -180,9 +182,7 @@ def record_lines(lines, record, extra_values=None, *, item=False):
         for kind in UPGRADE_TYPES:
             status = classify_upgrade(record, kind)
             if status.confirmed:
-                field = f"{kind}_loc"
-                if status is UpgradeStatus.GRANTED and not (record.get(field) or "").strip():
-                    field = "desc_loc"
+                field = description_field(record, kind, status)
                 effects[field] = upgrade_effect(record, kind, status)
             else:
                 hidden.add(f"{kind}_loc")
