@@ -2,24 +2,27 @@
 
 import json
 from collections import Counter
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .checks import mismatch
 from .config import drive_directory
-from .render import NO_UPGRADE, display_name, plain_text, upgrade_name
+from .render import display_name, upgrade_effect
 from .snapshot import MANIFEST_TITLE, linked
 from .upgrades import (
-    UPGRADE_TYPES, UpgradeStatus, classify_upgrade, description, flag_names, related_values,
+    UPGRADE_TYPES, UpgradeStatus, classify_upgrade, flag_names, related_values,
 )
 from .valve import SyncError
 
 
-def report_path(output, destination=None):
+def report_paths(output, destination, *names):
     folder = Path.cwd().resolve() / "reports"
-    path = folder / "validation.json"
-    if linked(folder) or linked(path):
-        raise SyncError(f"Linked validation report path: {path}")
+    paths = tuple(folder / name for name in names)
+    for path in (folder, *paths):
+        if linked(path):
+            raise SyncError(f"Linked validation report path: {path}")
     if destination is None and Path(".env").is_file():
         # A local-only build still needs to keep diagnostics out of a configured destination.
         try:
@@ -27,8 +30,8 @@ def report_path(output, destination=None):
         except SyncError:
             pass  # No valid publication target configured.
     for root in (output, destination):
-        if root is not None and (path.is_relative_to(root) or root.is_relative_to(path)):
-            raise SyncError(f"Validation report must be outside the snapshot and DOTA_KB_DIR: {path}")
+        if root is not None and (folder.is_relative_to(root) or root.is_relative_to(folder)):
+            raise SyncError(f"Validation report must be outside the snapshot and DOTA_KB_DIR: {folder}")
     # A custom output may be requested from inside another managed snapshot.
     for parent in (folder, *folder.parents):
         manifest = parent / "manifest.txt"
@@ -36,30 +39,20 @@ def report_path(output, destination=None):
             with manifest.open(encoding="utf-8", errors="replace") as stream:
                 if stream.readline().rstrip() == MANIFEST_TITLE:
                     raise SyncError(f"Validation report would be inside an existing snapshot: {parent}")
-    return path
+    return paths
 
 
-def summary_matches(lines, key, expected):
-    """Read back the two lists and effect headings independently of the formatter."""
-    title = f"### Aghanim's {key.title()}"
-    if lines.count(title) != 1 or f"## Aghanim's {key.title()}" in lines:
-        return False
-    start = lines.index(title) + 1
-    end = next((i for i in range(start, len(lines)) if lines[i].startswith("##")), len(lines))
-    section = [line for line in lines[start:end] if line]
-    if not expected:
-        return section == [NO_UPGRADE]
-    prefix = []
-    for status, heading in ((UpgradeStatus.UPGRADED, "Upgraded abilities:"),
-                            (UpgradeStatus.GRANTED, "Granted abilities:")):
-        prefix.append(heading)
-        prefix.extend([f"- {name}" for name, kind in expected if kind is status] or ["- None"])
-    if section[:len(prefix)] != prefix or NO_UPGRADE in section:
-        return False
-    body = section[len(prefix):]
-    effects = [line for line in body if line.startswith("Effect — ")]
-    return (body[:1] == effects[:1] and effects == [f"Effect — {name}:" for name, _ in expected]
-            and "Upgraded abilities:" not in body and "Granted abilities:" not in body)
+def report_path(output, destination=None):
+    return report_paths(output, destination, "validation.json")[0]
+
+
+def write_json(path, report):
+    path.parent.mkdir(exist_ok=True)
+    with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete_on_close=False) as temp:
+        json.dump(report, temp, ensure_ascii=False, indent=2)
+        temp.write("\n")
+        temp.close()
+        Path(temp.name).replace(path)
 
 
 class Validation:
@@ -67,6 +60,27 @@ class Validation:
         self.patch = patch
         self.counts = Counter()
         self.issues = []
+        self.details = []
+
+    def record_values(self, hero, ability, key, status, effect):
+        self.counts["tokens_found"] += len(effect.tokens)
+        for token in effect.tokens:
+            self.counts["tokens_" + token["status"]] += 1
+            if token["status"] != "resolved":
+                token["severity"] = "warning"
+                self.issue("VALUE_" + token["status"].upper(), hero, ability, key,
+                           status, "kept_original_token")
+                self.issues[-1].update(token=token["token"], reason=token["reason"])
+            if token["method"] == "bonus_fallback" and token["status"] == "resolved":
+                self.counts["bonus_fallbacks"] += 1
+        for parameter in effect.parameters:
+            self.counts["parameters"] += 1
+            self.counts["calculated_finals" if parameter.final else "unknown_operations"] += 1
+        self.details.append({
+            "hero_id": hero["id"], "hero_name": display_name(hero), "ability_id": ability["id"],
+            "ability_name": display_name(ability), "upgrade_type": key, "tokens": effect.tokens,
+            "parameters": [asdict(param) for param in effect.parameters],
+        })
 
     def issue(self, code, hero, ability, key, status, action, severity="warning"):
         flags = {name: ability[name] for name in flag_names(key) if name in ability}
@@ -83,19 +97,18 @@ class Validation:
         self.counts["heroes_checked"] += 1
         lines = text.splitlines()
         abilities = hero["abilities"] + hero.get("facet_abilities", [])
-        headings = ["## Verified Aghanim's upgrades", "### Aghanim's Scepter",
-                    "### Aghanim's Shard", "## Hero attributes"]
-        layout = [line for line in lines if line in headings] == headings
         for key in UPGRADE_TYPES:
-            expected = []
+            effects = {}
             for ability in abilities:
                 status = classify_upgrade(ability, key)
+                effect = upgrade_effect(ability, key, status) if status.confirmed else None
+                effects[id(ability)] = (ability, status, effect)
                 if status.confirmed:
                     self.counts[f"confirmed_{key}"] += 1
                     if status is UpgradeStatus.GRANTED:
                         self.counts["granted_abilities"] += 1
-                    expected.append((upgrade_name(ability), status))
-                    if not plain_text(description(ability, key, status)):
+                    self.record_values(hero, ability, key, status, effect)
+                    if not effect.text:
                         self.issue("DESCRIPTION_MISSING", hero, ability, key, status, "kept_confirmed_upgrade")
                 elif status is UpgradeStatus.CONFLICT:
                     self.issue("DESCRIPTION_CONFLICT", hero, ability, key, status,
@@ -110,20 +123,22 @@ class Validation:
                     action = "kept_confirmed_upgrade" if status.confirmed else "excluded_from_active_upgrades"
                     self.issue("FLAGS_INVALID", hero, ability, key, status, action)
 
-            if not layout or not summary_matches(lines, key, expected):
-                # The inconsistency concerns the whole list, not any one ability.
-                self.issues.append({
-                    "severity": "error", "code": "UPGRADE_RENDER_MISMATCH",
-                    "hero_id": hero["id"], "hero_name": display_name(hero), "upgrade_type": key,
-                    "expected": [{"ability_name": name, "status": status.value} for name, status in expected],
-                    "action": "blocked_snapshot",
-                })
+            fault = mismatch(lines, hero, key, effects)
+            if fault:
+                ability, reason = fault
+                self.issue("RENDER_MISMATCH", hero, ability, key, effects[id(ability)][1],
+                           "blocked_snapshot", "error")
+                self.issues[-1]["reason"] = reason
 
     def summary(self):
         codes = Counter(issue["code"] for issue in self.issues)
         return {
             **{key: self.counts[key] for key in ("heroes_checked", "confirmed_scepter", "confirmed_shard",
                                                 "granted_abilities", "unknown_statuses")},
+            **{key: self.counts[key] for key in (
+                "tokens_found", "tokens_resolved", "tokens_unresolved", "tokens_ambiguous",
+                "bonus_fallbacks", "parameters", "calculated_finals", "unknown_operations",
+            )},
             "affected_heroes": len({issue["hero_id"] for issue in self.issues}),
             "description_conflicts": codes["UPGRADE_DESCRIPTION_CONFLICT"],
             "related_values": codes["UPGRADE_RELATED_VALUES"],
@@ -146,19 +161,19 @@ class Validation:
             f"Description conflicts: {counts['description_conflicts']}",
             f"Related numeric values: {counts['related_values']}",
             f"Missing descriptions: {counts['missing_descriptions']}",
+            f"Upgrade tokens: {counts['tokens_found']} found, {counts['tokens_resolved']} resolved "
+            f"({counts['bonus_fallbacks']} via bonus_), {counts['tokens_unresolved']} unresolved, "
+            f"{counts['tokens_ambiguous']} ambiguous",
+            f"Upgrade parameters: {counts['parameters']}, calculated finals: {counts['calculated_finals']}, "
+            f"unknown operations: {counts['unknown_operations']}",
             f"Unknown upgrade statuses: {counts['unknown_statuses']}",
         ]
 
     def finish(self, path, progress):
         counts = self.summary()
         report = {"patch": self.patch, "generated_at_utc": datetime.now(UTC).isoformat(),
-                  "summary": counts, "issues": self.issues}
-        path.parent.mkdir(exist_ok=True)
-        with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete_on_close=False) as temp:
-            json.dump(report, temp, ensure_ascii=False, indent=2)
-            temp.write("\n")
-            temp.close()
-            Path(temp.name).replace(path)
+                  "summary": counts, "issues": self.issues, "values": self.details}
+        write_json(path, report)
 
         result = "Validation completed with warnings." if counts["warnings"] else "Validation completed."
         progress("\n".join([

@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .changes import compare, index_name, save_comparison
 from .render import display_name, file_name, header, hero_lines, item_lines, patch_lines
 from .snapshot import MANIFEST_TITLE, SECTIONS, inventory_for, manifest_with_inventory, validate_members
-from .validation import Validation, report_path
+from .validation import Validation, report_paths
 from .valve import SyncError, ValveClient
 
 
@@ -169,7 +170,9 @@ def sync(output, *, client=None, progress=print, destination=None):
     if output == output.parent:
         raise SyncError("Select a dedicated output directory, not a filesystem root")
     validate_output(output)
-    report = report_path(output, destination)
+    report, changes, index = report_paths(
+        output, destination, "validation.json", "changes.json", index_name(output),
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     lock = output.with_name(f".{output.name}.dota-patch-sync.lock")
     backup = output.with_name(f".{output.name}.dota-patch-sync.backup")
@@ -198,12 +201,14 @@ def sync(output, *, client=None, progress=print, destination=None):
             progress("Writing and validating the staged knowledge base...")
             validation = build_snapshot(stage, client, summary, heroes, item_catalog, items, notes)
             validation.finish(report, progress)
+            comparison, facts = compare(output, stage, heroes, index)
             progress("Checking the patch again before publication...")
             current = client.patches()
             if current != patches:
                 raise SyncError(f"Valve's patch series changed while downloading "
                                 f"({latest} → {current[-1].version}); rerun the sync")
             publish(stage, output, backup, progress)
+            save_comparison(comparison, facts, index, changes, progress)
         return summary
     finally:
         lock.rmdir()

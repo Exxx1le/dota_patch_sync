@@ -149,6 +149,9 @@ class HeroTests(unittest.TestCase):
             "related_values": 2, "missing_descriptions": 0, "unknown_statuses": 0,
             "confirmed_scepter": 5, "confirmed_shard": 3, "granted_abilities": 2,
             "warnings": 4, "errors": 0,
+            "tokens_found": 0, "tokens_resolved": 0, "bonus_fallbacks": 0,
+            "tokens_unresolved": 0, "tokens_ambiguous": 0, "parameters": 0,
+            "calculated_finals": 0, "unknown_operations": 0,
         })
 
     def test_item_ignores_hero_policy(self):
